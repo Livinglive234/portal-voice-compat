@@ -54,6 +54,11 @@ The jar lands in `build/libs/`.
 - **Volume is path-correct.** Loudness reflects the full path (speaker → portal →
   you), not just your distance to the portal. The *direction* points at where
   the speaker appears through the portal, matching what you see.
+- **Works with Sound Physics Remastered.** That mod (client-side) raycasts from the
+  listener to each voice's position for occlusion and reverb. This mod places portal
+  voice at the portal opening, in open air in front of the portal, and scales the
+  packet's range to keep the volume of the full path, so SPR doesn't treat the voice
+  as buried in the wall behind the portal. Nothing extra to install or configure.
 - **Same-dimension portals work too.** If a portal links two distant places in one
   dimension, listeners out of direct range but within range through the portal hear
   the speaker. Listeners already in direct range are left to SimpleVC, so nobody

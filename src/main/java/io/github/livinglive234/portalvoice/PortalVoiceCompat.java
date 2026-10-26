@@ -34,9 +34,11 @@ import java.util.UUID;
  * portal</em> but not directly. That includes listeners in another dimension and
  * listeners in the same dimension whose direct distance is out of range.</p>
  *
- * <p>The packet is positioned along the ray from the listener toward where the speaker
- * appears through the portal, at the true path distance, so volume follows the path
- * and panning matches what the listener sees. No client mod is needed.</p>
+ * <p>The packet is positioned at the portal window on the ray from the listener toward
+ * where the speaker appears, so panning matches what the listener sees, and its range
+ * is scaled so the volume follows the true path length. The position is in open air,
+ * which keeps client-side occlusion mods such as Sound Physics Remastered from muffling
+ * the voice as if it were inside a wall. No client mod is needed.</p>
  *
  * <p><b>Threading:</b> Simple Voice Chat fires mic events on its own packet thread, and
  * packets are sent from there directly. Queueing each one onto the server thread would
@@ -184,13 +186,13 @@ public class PortalVoiceCompat implements ModInitializer, VoicechatPlugin {
 
             try {
                 // Built from the mic packet so sender, sequence number, channel and audio
-                // carry over. Distance is set explicitly: the default conversion would use
-                // the normal voice distance even for whispers.
+                // carry over. Range is set explicitly: the default conversion would use
+                // the normal voice distance, and the route picks one matching its position.
                 Vec3 pos = route.soundPos();
                 Position position = api.createPosition(pos.x, pos.y, pos.z);
                 LocationalSoundPacket soundPacket = micPacket.locationalSoundPacketBuilder()
                         .position(position)
-                        .distance((float) maxRange)
+                        .distance((float) route.soundRange())
                         .build();
                 api.sendLocationalSoundPacketTo(receiverConn, soundPacket);
 
