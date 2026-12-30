@@ -75,9 +75,8 @@ public final class PortalVoiceHelper {
      */
     @Nullable
     public static PortalRoute findBestRoute(List<Portal> portals, Vec3 senderPos,
-                                            ServerPlayer receiver, double maxRange) {
-        ResourceKey<Level> receiverDim = receiver.level().dimension();
-        Vec3 receiverPos = receiver.position();
+                                            ResourceKey<Level> receiverDim, Vec3 receiverPos,
+                                            double maxRange) {
         PortalRoute best = null;
 
         for (Portal portal : portals) {

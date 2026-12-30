@@ -12,13 +12,16 @@ import de.maxhenkel.voicechat.api.packets.MicrophonePacket;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qouteall.imm_ptl.core.portal.Portal;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,11 +57,23 @@ public class PortalVoiceCompat implements ModInitializer, VoicechatPlugin {
     // Speakers may walk a few blocks between refreshes, so search a bit past voice range.
     private static final double PORTAL_SEARCH_MARGIN = 8;
 
-    /** A player standing near at least one portal, with those portals. */
-    private record Speaker(ServerPlayer player, List<Portal> portals) {
+    /**
+     * Immutable copy of the player state the voice thread needs. Live {@link ServerPlayer}
+     * objects belong to the server thread: after a respawn an old one can linger, and its
+     * fields change under the voice thread's feet.
+     */
+    private record PlayerState(UUID uuid, String name, ResourceKey<Level> dimension, Vec3 pos, boolean spectator) {
+        static PlayerState of(ServerPlayer player) {
+            return new PlayerState(player.getUUID(), player.getGameProfile().getName(),
+                    player.level().dimension(), player.position(), player.isSpectator());
+        }
     }
 
-    private record Snapshot(List<ServerPlayer> players, Map<UUID, Speaker> speakersNearPortals) {
+    /** A player standing near at least one portal, with those portals. */
+    private record Speaker(PlayerState state, List<Portal> portals) {
+    }
+
+    private record Snapshot(List<PlayerState> players, Map<UUID, Speaker> speakersNearPortals) {
         static final Snapshot EMPTY = new Snapshot(List.of(), Map.of());
     }
 
@@ -85,15 +100,17 @@ public class PortalVoiceCompat implements ModInitializer, VoicechatPlugin {
             return;
         }
         double radius = api.getVoiceChatDistance() + PORTAL_SEARCH_MARGIN;
-        List<ServerPlayer> players = List.copyOf(srv.getPlayerList().getPlayers());
+        List<PlayerState> players = new ArrayList<>();
         Map<UUID, Speaker> speakers = new HashMap<>();
-        for (ServerPlayer player : players) {
+        for (ServerPlayer player : srv.getPlayerList().getPlayers()) {
+            PlayerState state = PlayerState.of(player);
+            players.add(state);
             List<Portal> portals = PortalVoiceHelper.voicePortalsNear(player, radius);
             if (!portals.isEmpty()) {
-                speakers.put(player.getUUID(), new Speaker(player, portals));
+                speakers.put(state.uuid(), new Speaker(state, portals));
             }
         }
-        snapshot = new Snapshot(players, Map.copyOf(speakers));
+        snapshot = new Snapshot(List.copyOf(players), Map.copyOf(speakers));
     }
 
     @Override
@@ -146,7 +163,7 @@ public class PortalVoiceCompat implements ModInitializer, VoicechatPlugin {
         // Most speakers are nowhere near a portal, so this is usually the whole cost.
         Snapshot snap = snapshot;
         Speaker speaker = snap.speakersNearPortals().get(senderConn.getPlayer().getUuid());
-        if (speaker == null || speaker.player().isSpectator()) {
+        if (speaker == null || speaker.state().spectator()) {
             return;
         }
 
@@ -155,31 +172,31 @@ public class PortalVoiceCompat implements ModInitializer, VoicechatPlugin {
 
     private static void routeThroughPortals(VoicechatServerApi api, Snapshot snap, Speaker speaker,
                                      MicrophonePacket micPacket) {
-        ServerPlayer sender = speaker.player();
+        PlayerState sender = speaker.state();
         double voiceDistance = api.getVoiceChatDistance();
         double maxRange = micPacket.isWhispering()
                 ? resolveWhisperDistance(api, voiceDistance)
                 : voiceDistance;
 
-        Vec3 senderPos = sender.position();
-        for (ServerPlayer receiver : snap.players()) {
-            if (receiver == sender) {
+        Vec3 senderPos = sender.pos();
+        for (PlayerState receiver : snap.players()) {
+            if (receiver.uuid().equals(sender.uuid())) {
                 continue;
             }
 
             // Vanilla already delivers to same-dimension listeners within direct range.
-            if (receiver.level() == sender.level()
-                    && receiver.position().distanceTo(senderPos) <= maxRange) {
+            if (receiver.dimension().equals(sender.dimension())
+                    && receiver.pos().distanceTo(senderPos) <= maxRange) {
                 continue;
             }
 
-            VoicechatConnection receiverConn = api.getConnectionOf(receiver.getUUID());
+            VoicechatConnection receiverConn = api.getConnectionOf(receiver.uuid());
             if (receiverConn == null || !receiverConn.isConnected() || receiverConn.isDisabled()) {
                 continue;
             }
 
-            PortalVoiceHelper.PortalRoute route =
-                    PortalVoiceHelper.findBestRoute(speaker.portals(), senderPos, receiver, maxRange);
+            PortalVoiceHelper.PortalRoute route = PortalVoiceHelper.findBestRoute(
+                    speaker.portals(), senderPos, receiver.dimension(), receiver.pos(), maxRange);
             if (route == null) {
                 continue;
             }
@@ -196,10 +213,9 @@ public class PortalVoiceCompat implements ModInitializer, VoicechatPlugin {
                         .build();
                 api.sendLocationalSoundPacketTo(receiverConn, soundPacket);
 
-                LOGGER.debug("{} -> {} via portal, path {} blocks", sender.getGameProfile().getName(),
-                        receiver.getGameProfile().getName(), route.distance());
+                LOGGER.debug("{} -> {} via portal, path {} blocks", sender.name(), receiver.name(), route.distance());
             } catch (Exception e) {
-                LOGGER.debug("Failed to send portal voice to {}", receiver.getGameProfile().getName(), e);
+                LOGGER.debug("Failed to send portal voice to {}", receiver.name(), e);
             }
         }
     }
